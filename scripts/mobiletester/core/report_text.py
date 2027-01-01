@@ -130,6 +130,8 @@ def device_facts(dev: dict) -> dict[str, str]:
     screen = dev.get("screen", "")
     if screen and dev.get("density"):
         screen += f" at {dev['density']} dpi"
+    if screen and dev.get("layout"):
+        screen += f", {dev['layout']}"
     navigation = dev.get("navigation", "")
     if navigation in ("gesture", "3-button", "2-button"):
         navigation += " navigation"

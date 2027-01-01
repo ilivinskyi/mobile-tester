@@ -136,6 +136,16 @@ def display_size(adb: Adb) -> tuple[int, int]:
     return size
 
 
+def in_dp(width: int, height: int, dpi: int) -> str:
+    """A size in dp, the unit Android lays apps out in: two phones with the same pixels can differ by 50 dp."""
+    return f"{width * 160 // dpi}x{height * 160 // dpi} dp"
+
+
+def width_class(width_dp: int) -> str:
+    """Android's window size classes: most phones are compact, small tablets and open foldables medium."""
+    return "compact" if width_dp < 600 else "medium" if width_dp < 840 else "expanded"
+
+
 NAV_MODES = {"0": "3-button", "1": "2-button", "2": "gesture"}
 
 
@@ -439,6 +449,9 @@ def device_props(adb: Adb) -> dict:
     props["screen"] = sizes.get("Override") or sizes.get("Physical", "")
     cached = facts(adb, refresh=True)
     props["density"] = cached["density"]
+    width, height = cached["display"]
+    props["layout"] = (f"{in_dp(width, height, cached['density'])} "
+                       f"({width_class(width * 160 // cached['density'])} width)")
     props["navigation"] = cached["nav_mode"]
     props["keyboard"] = cached["ime"]
     props["locale"] = adb.getprop("persist.sys.locale") or adb.getprop("ro.product.locale")

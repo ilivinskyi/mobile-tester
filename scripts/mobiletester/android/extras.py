@@ -52,18 +52,18 @@ def push_media(adb: Adb, file: Path) -> str:
     return remote
 
 
-def _emulator_only(adb: Adb, what: str) -> None:
+def emulator_only(adb: Adb, what: str) -> None:
     if not adb.serial.startswith("emulator-"):
         raise AdbError(f"{what} can only be faked on an emulator; on a phone it needs a mock-location app or a "
                        "real finger")
 
 
 def set_location(adb: Adb, latitude: float, longitude: float) -> None:
-    _emulator_only(adb, "a GPS position")
+    emulator_only(adb, "a GPS position")
     adb.run("emu", "geo", "fix", str(longitude), str(latitude))  # the emulator console takes longitude first
 
 
 def fingerprint(adb: Adb, match: bool) -> None:
     """Touch the emulator's fingerprint sensor with the enrolled finger (id 1), or an unknown one."""
-    _emulator_only(adb, "a fingerprint")
+    emulator_only(adb, "a fingerprint")
     adb.run("emu", "finger", "touch", "1" if match else "99")

@@ -59,7 +59,8 @@ def _print_observation(obs: device.Observation, as_json: bool, bounds: bool = Fa
     s = obs.snapshot
     activity = obs.activity.removeprefix(obs.package) if obs.activity.startswith(obs.package) else obs.activity
     print(f"screen: {obs.package}/{activity}  fp={obs.fingerprint}  "
-          f"{s.screen.right}x{s.screen.bottom} @{obs.density}dpi rot={s.rotation}")
+          f"{s.screen.right}x{s.screen.bottom} @{obs.density}dpi "
+          f"({device.in_dp(s.screen.right, s.screen.bottom, obs.density)}) rot={s.rotation}")
     if obs.preview:
         print(f"preview: {obs.preview}  (scale {obs.scale:.3f}, numbers = element index)")
         print(f"screenshot: {obs.screenshot}")
@@ -778,21 +779,67 @@ def _system_change_allowed(adb: Adb, what: str, approval: str | None) -> None:
 
 def cmd_env(args, adb: Adb) -> int:
     if args.reset:
-        restored = env.restore_all(adb, [k for k in restore.pending(adb.serial) if k != "connectivity/airplane"])
+        restored = env.restore_all(adb, [k for k in restore.pending(adb.serial) if k not in env.NETWORK_KEYS])
         print("restored: " + (", ".join(restored) or "nothing was changed"))
         return EXIT_OK
     wanted = {name: value for name, value in (("dark", args.dark), ("font_scale", args.font_scale),
-                                               ("orientation", args.orientation), ("rtl", args.rtl)) if value}
+                                               ("display_size", args.display_size),
+                                               ("orientation", args.orientation), ("rtl", args.rtl),
+                                               ("battery_saver", args.battery_saver)) if value}
     if not wanted:
-        print("nothing to change: pass --dark, --font-scale, --orientation or --rtl (or --reset)")
+        print("nothing to change: pass --dark, --font-scale, --display-size, --orientation, --rtl or --battery-saver "
+              "(or --reset)")
         return EXIT_USAGE
+    package = None
+    if args.rtl:
+        package = args.package or session.package(adb.serial) or device.foreground_activity(adb)[0]
+        if not package:
+            raise ValueError("--rtl is set per app: pass --package")
+        device.app_info(adb, device.package_name(package))  # fails early when it isn't installed
     _system_change_allowed(adb, "env " + " ".join(f"{k}={v}" for k, v in wanted.items()), args.approval)
     for name, value in wanted.items():
-        env.change(adb, name, value)
+        if name == "rtl":
+            env.set_rtl(adb, package, value == "on")
+        elif name == "display_size":
+            env.set_display_size(adb, value)
+        else:
+            env.change(adb, name, value)
     session.log_action(adb.serial, {"action": "env", "mode": "setup", **wanted})
     print("changed: " + ", ".join(f"{k} {v}" for k, v in wanted.items())
-          + ". Restart the app to see it everywhere; `env --reset` or `session end` puts it back."
-          + (" RTL also needs the app restarted." if "rtl" in wanted else ""))
+          + ". Restart the app to see it everywhere; `env --reset` or `session end` puts it back.")
+    if args.battery_saver and not _battery_saver_follows(adb, args.battery_saver == "on"):
+        print(f"error: Android did not turn battery saver {args.battery_saver}: don't report this as a battery saver "
+              "check")
+        return EXIT_USAGE
+    return _check_direction(adb, package, args.rtl == "on") if package else EXIT_OK
+
+
+def _battery_saver_follows(adb: Adb, on: bool, timeout: float = 6) -> bool:
+    deadline = time.monotonic() + timeout
+    while env.battery_saver_on(adb) != on:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def _check_direction(adb: Adb, package: str, rtl: bool) -> int:
+    """Say whether Android really turned the app's layout: a setting that was only written proves nothing."""
+    wanted = "rtl" if rtl else "ltr"
+    deadline = time.monotonic() + 5
+    while (now := env.direction(adb, package)) not in (wanted, None) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if now is None:
+        print(f"{package} has no screen open: start it, then check on the screenshot that the layout is "
+              f"{'mirrored' if rtl else 'back to normal'}")
+    elif now == wanted:
+        print(f"{package} is laid out {'right to left' if rtl else 'left to right'} now"
+              + (". Parts that stay left to right are the app's own doing: check whether they should" if rtl else ""))
+    elif rtl:
+        print(f"error: {package} is still laid out left to right: don't report this as a right-to-left check")
+        return EXIT_USAGE
+    else:
+        print(f"{package} is laid out right to left in its own language")
     return EXIT_OK
 
 
@@ -822,8 +869,15 @@ def cmd_rotate(args, adb: Adb) -> int:
 
 def cmd_net(args, adb: Adb) -> int:
     if args.state == "online":
-        restored = env.restore_all(adb, ["connectivity/airplane"])
+        restored = env.restore_all(adb, list(env.NETWORK_KEYS))
         print("back online" if restored else "the network wasn't changed by adt")
+        return EXIT_OK
+    if args.state == "slow":
+        _system_change_allowed(adb, "net slow (download rate limit)", args.approval)
+        env.change(adb, "network", "slow")
+        session.log_action(adb.serial, {"action": "net-slow", "mode": "setup", "bytes_per_second": env.SLOW_BYTES})
+        print(f"downloads limited to {env.SLOW_BYTES // 1000} KB/s (uploads aren't). `net online` or `session end` "
+              "lifts it.")
         return EXIT_OK
     if env.over_wifi(adb.serial):
         raise Blocked("BLOCKED: adb is connected over Wi-Fi; going offline would cut the connection to the device. "
@@ -832,6 +886,19 @@ def cmd_net(args, adb: Adb) -> int:
     env.change(adb, "network", "offline")
     session.log_action(adb.serial, {"action": "net-offline", "mode": "setup"})
     print("offline (airplane mode on). `net online` or `session end` turns it back.")
+    return EXIT_OK
+
+
+def cmd_call(args, adb: Adb) -> int:
+    """An incoming call in the middle of a flow. Emulators only: nobody's phone gets called."""
+    if args.state == "end":
+        print("the call ended" if env.restore_all(adb, ["emulator/call"]) else "no call was started by adt")
+        return EXIT_OK
+    extras.emulator_only(adb, "an incoming call")
+    env.start_call(adb)
+    session.log_action(adb.serial, {"action": "call-start", "mode": "setup"})
+    print(f"{env.CALLER} is calling: observe how the app behaves; answer or decline it on the screen like a person "
+          "would, or end it with `adt call end` (`session end` does too)")
     return EXIT_OK
 
 
@@ -1169,11 +1236,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-report", action="store_true", help="don't build the report now")
     ses.add_parser("status")
 
-    p = sub.add_parser("env", help="config stress: dark mode, font scale, orientation, RTL (restored at session end)")
+    p = sub.add_parser("env", help="config stress: dark mode, font and display size, orientation, RTL, battery "
+                                   "saver (restored at session end)")
     p.add_argument("--dark", choices=["on", "off"])
     p.add_argument("--font-scale", dest="font_scale", choices=["0.85", "1.0", "1.15", "1.3", "1.5", "2.0"])
     p.add_argument("--orientation", choices=list(env.ROTATIONS))
-    p.add_argument("--rtl", choices=["on", "off"], help="force right-to-left layout (restart the app afterwards)")
+    p.add_argument("--display-size", dest="display_size", choices=list(env.DISPLAY_SIZES),
+                   help="Settings > Display size: everything larger, so less fits")
+    p.add_argument("--rtl", choices=["on", "off"], help="lay the app out right to left (Android 13+)")
+    p.add_argument("--package", help="the app for --rtl (default: the session's, else the one in front)")
+    p.add_argument("--battery-saver", dest="battery_saver", choices=["on", "off"],
+                   help="battery saver, as if running on battery")
     p.add_argument("--reset", action="store_true", help="put back everything env changed")
     p.add_argument("--approval", metavar="APPROVAL", help="user's approval, required on a physical device")
     p = sub.add_parser("rotate", help="turn the screen (auto-rotate off, fixed rotation), then observe; restored "
@@ -1182,9 +1255,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--settle", type=float, default=1.5, help="seconds to wait for the rotation animation")
     p.add_argument("--no-observe", dest="no_observe", action="store_true", help="don't observe afterwards")
     p.add_argument("--approval", metavar="APPROVAL", help="user's approval, required on a personal phone")
-    p = sub.add_parser("net", help="go offline (airplane mode) and back online; restored at session end")
-    p.add_argument("state", choices=["offline", "online"])
+    p = sub.add_parser("net", help="go offline (airplane mode), slow downloads down (Android 13+), and back "
+                                   "online; restored at session end")
+    p.add_argument("state", choices=["offline", "slow", "online"])
     p.add_argument("--approval", metavar="APPROVAL", help="user's approval, required on a physical device")
+
+    p = sub.add_parser("call", help="an incoming phone call, to interrupt a flow (emulators)")
+    p.add_argument("state", choices=["start", "end"])
 
     p = sub.add_parser("notifications", help="active notifications: app, title, text, action buttons")
     p.add_argument("--package", help="only this app's")
@@ -1247,7 +1324,7 @@ _WITH_DEVICE = {
     "inspect": cmd_inspect, "tap": cmd_tap, "type": cmd_type,
     "key": cmd_key, "swipe": cmd_swipe, "scroll": cmd_scroll, "wait": cmd_wait, "app": cmd_app,
     "permissions": cmd_permissions, "open": cmd_open, "logcat": cmd_logcat, "record": cmd_record, "clip": cmd_clip,
-    "session": cmd_session, "touches": cmd_touches, "env": cmd_env, "net": cmd_net,
+    "session": cmd_session, "touches": cmd_touches, "env": cmd_env, "net": cmd_net, "call": cmd_call,
     "notifications": cmd_notifications, "media": cmd_media, "location": cmd_location, "bio": cmd_bio,
     "hook": cmd_script, "check": cmd_script, "perf": cmd_perf, "_record-worker": cmd_record_worker,
 }

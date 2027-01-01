@@ -38,16 +38,17 @@ def _same_screen(title_text: str) -> str:
     return re.sub(r"\d+", "#", title_text)
 
 
-def title(elements: list[Element], screen_height: int) -> str:
-    """The screen's title: the topmost fixed text (not in a list, not a control) near the top."""
+def title(elements: list[Element], height: int, top: int = 0) -> str:
+    """The screen's title: the topmost fixed text (not in a list, not a control) near the top. `height` and `top`: of
+    the screen, or of the app's window on it."""
     lists = [e.z for e in content_lists(elements)]
     texts = [e for e in elements
              if e.label and not e.interactive and not e.sr_only and not inside_any(e.z, lists)
-             and e.bounds.top < _TOP_SHARE * screen_height and 1 < len(e.label) <= 60]
+             and e.bounds.top < top + _TOP_SHARE * height and 1 < len(e.label) <= 60]
     if not texts:
         return ""
-    top = min(texts, key=lambda e: (e.bounds.top, e.bounds.left))
-    return _name(top.label)
+    first = min(texts, key=lambda e: (e.bounds.top, e.bounds.left))
+    return _name(first.label)
 
 
 def _data_lists(elements: list[Element]) -> list[list[int]]:

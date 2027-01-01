@@ -31,11 +31,12 @@ def _file(udid: str, name: str) -> Path:
     return state.device_dir(udid) / name
 
 
-def _record_command(udid: str, out: Path, physical: bool) -> list[str]:
+def _record_command(udid: str, out: Path, physical: bool, display: str | None = None) -> list[str]:
     if physical:
         return [xcrun(), "devicectl", "device", "capture", "screen-record", "--device", udid, "--destination",
                 str(out), "--codec", "h264"]
-    return [xcrun(), "simctl", "io", udid, "recordVideo", "--codec=h264", "--force", str(out)]
+    which = [f"--display={display}"] if display else []
+    return [xcrun(), "simctl", "io", udid, "recordVideo", "--codec=h264", *which, "--force", str(out)]
 
 
 DEVICE_START_S = 2.0
@@ -55,7 +56,8 @@ def logging(running: dict) -> bool:
     return runs(running["pid"], "log stream")
 
 
-def record_start(udid: str, out: Path, wait: float = 10.0, physical: bool = False) -> int:
+def record_start(udid: str, out: Path, wait: float = 10.0, physical: bool = False,
+                 display: str | None = None) -> int:
     rec_file = _file(udid, "recording.json")
     if (running := state.read_json(rec_file)) and recording(running):
         raise CaptureError(f"a recording is already running (pid {running['pid']}): `idt record stop` first")
@@ -63,7 +65,7 @@ def record_start(udid: str, out: Path, wait: float = 10.0, physical: bool = Fals
     out.parent.mkdir(parents=True, exist_ok=True)
     log = _file(udid, "recording.log")
     with log.open("wb") as fh:
-        proc = subprocess.Popen(_record_command(udid, out, physical), stdout=fh, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(_record_command(udid, out, physical, display), stdout=fh, stderr=subprocess.STDOUT,
                                 **detached_kwargs())
     wall_start = None
     launched = time.monotonic()

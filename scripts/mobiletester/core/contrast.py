@@ -123,6 +123,10 @@ def first_visit_note(png: bytes, elements: list[Element], screen_width: int, too
 
 
 def lines(results: list[Result], minimum: float = AA_NORMAL) -> list[str]:
+    if not results:
+        return ["contrast: nothing measured: no text here could be read from the screenshot (texts inside iOS "
+                "buttons and rows, under bars and over photos are left out). This is not a pass: check the "
+                "screenshot yourself"]
     low = [r for r in results if r.ratio < minimum]
     if not low:
         return [f"contrast: all {len(results)} text elements reach {minimum}:1"]

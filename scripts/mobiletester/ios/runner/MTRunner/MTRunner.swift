@@ -69,7 +69,7 @@ final class Handler {
         case ("POST", "/tree"):
             return tree(request.body)
         case ("GET", "/screenshot"):
-            return Response(contentType: "image/png", body: XCUIScreen.main.screenshot().pngRepresentation)
+            return Response(contentType: "image/png", body: Handler.lit().png)
         case ("POST", "/press"):
             return press(request.body)
         case ("POST", "/drag"):
@@ -77,8 +77,7 @@ final class Handler {
         case ("POST", "/rotate"):
             return rotate(request.body)
         case ("POST", "/home"):
-            XCUIDevice.shared.press(.home)
-            return .json(["ok": true])
+            return home()
         case ("POST", "/app"):
             return app(request.body)
         case ("POST", "/shutdown"):
@@ -89,12 +88,51 @@ final class Handler {
         }
     }
 
+    /// A folding iPhone has two screens, and XCTest's main one is the outer one even while it is switched off.
+    /// An iPad's second screen is a monitor.
+    private static var folds: Bool { UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1 }
+
+    /// What the person is looking at, and its size in points the way it is held. A switched-off screen is one flat
+    /// black, which makes a far smaller PNG than any picture.
+    private static func lit() -> (png: Data, size: CGSize) {
+        guard folds else { return (XCUIScreen.main.screenshot().pngRepresentation, UIScreen.main.bounds.size) }
+        let shots = XCUIScreen.screens.map { screen -> (png: Data, size: CGSize) in
+            let shot = screen.screenshot(), size = shot.image.size
+            return (shot.pngRepresentation, CGSize(width: size.width.rounded(), height: size.height.rounded()))
+        }
+        func detail(_ shot: (png: Data, size: CGSize)) -> CGFloat {
+            CGFloat(shot.png.count) / max(1, shot.size.width * shot.size.height)
+        }
+        return shots.max { detail($0) < detail($1) }!
+    }
+
+    /// XCTest's home button does nothing on a folding iPhone: go home the way a person does, with a swipe up
+    /// from the bottom edge.
+    private func home() -> Response {
+        guard Handler.folds else {
+            XCUIDevice.shared.press(.home)
+            return .json(["ok": true])
+        }
+        let size = Handler.lit().size
+        let springboard = XCUIApplication(bundleIdentifier: Handler.springboard)
+        func at(_ y: CGFloat) -> XCUICoordinate { coordinate(springboard, CGVector(dx: size.width / 2, dy: y)) }
+        at(size.height - 2).press(forDuration: 0.02, thenDragTo: at(size.height * 0.4),
+                                  withVelocity: XCUIGestureVelocity(rawValue: 2000), thenHoldForDuration: 0)
+        return .json(["ok": true])
+    }
+
+    private static func sides(_ size: CGSize) -> [CGFloat] { [size.width, size.height].map { $0.rounded() }.sorted() }
+
+    private static func numbers(_ frame: CGRect) -> [CGFloat] {
+        [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height]
+    }
+
     private func info() -> [String: Any] {
-        let screen = UIScreen.main
+        let screen = UIScreen.main, size = Handler.folds ? Handler.lit().size : screen.bounds.size
         return [
             "os_version": UIDevice.current.systemVersion,
             "model": UIDevice.current.model,
-            "screen": [screen.bounds.width, screen.bounds.height],
+            "screen": [size.width, size.height],
             "scale": screen.scale,
             "locale": Locale.current.identifier,
             "language": Locale.preferredLanguages.first ?? "",
@@ -114,6 +152,14 @@ final class Handler {
         do {
             let snapshot = try app.snapshot()
             result["tree"] = serialize(snapshot)
+            let layout = layout(of: app, snapshot)
+            if let layout { result["layout"] = layout }
+            if body["bundle_id"] as? String == Handler.springboard, Handler.folds,
+               let screen = layout?["screen"] as? [CGFloat] {
+                // XCTest lists the icons of both screens, a part of them where they are on the other one.
+                result = ["state": app.state.rawValue, "unreadable": true, "alerts": systemAlerts(app),
+                          "tree": ["type": "Application", "frame": [0, 0, screen[0], screen[1]]]]
+            }
             alertOwner = .some(Handler.hasAlert(snapshot) ? body["bundle_id"] as? String : nil)
         } catch {
             return .error("snapshot failed: \(error.localizedDescription)", status: 500)
@@ -122,16 +168,58 @@ final class Handler {
         let springboard = XCUIApplication(bundleIdentifier: Handler.springboard)
         if body["bundle_id"] as? String != Handler.springboard, springboard.alerts.count > 0 {
             alertOwner = .some(Handler.springboard)
-            result["alerts"] = springboard.alerts.allElementsBoundByIndex.compactMap { try? serialize($0.snapshot()) }
+            result["alerts"] = systemAlerts(springboard)
         }
         return .json(result)
     }
 
-    private func serialize(_ node: XCUIElementSnapshot) -> [String: Any] {
-        let frame = node.frame
+    /// Where an app that doesn't fill the screen is: an iPad window, Split View, an iPhone app on an iPad. A snapshot
+    /// counts such an app from its own corner, while touches go to points of the screen; a window asked for live
+    /// answers in points of the screen. nil for an app that fills the screen, which needs none of these questions;
+    /// on a folding iPhone they are always asked, because the app's own size can be that of the other screen.
+    private func layout(of app: XCUIApplication, _ snapshot: XCUIElementSnapshot) -> [String: Any]? {
+        guard Handler.folds || Handler.sides(snapshot.frame.size) != Handler.sides(UIScreen.main.bounds.size) else {
+            return nil
+        }
+        // SpringBoard itself keeps its upright size when the device is turned; its windows turn.
+        let screen = Handler.folds ? Handler.lit().size
+            : XCUIApplication(bundleIdentifier: Handler.springboard).windows.firstMatch.frame.size
+        // A window that closed meanwhile has an infinite frame, which JSON can't hold.
+        let windows = app.windows.allElementsBoundByIndex.map(\.frame).filter { !$0.isNull && !$0.isInfinite }
+        return ["screen": [screen.width, screen.height], "windows": windows.map(Handler.numbers)]
+    }
+
+    /// SpringBoard's alerts in points of the screen. A snapshot can count them on the upright screen while the
+    /// device is held sideways: "Allow" then has the place of "Don't Allow". Asked live, a button is where it is
+    /// seen, so the turn that takes the snapshot's button there is the right one for the whole alert.
+    private func systemAlerts(_ springboard: XCUIApplication) -> [[String: Any]] {
+        springboard.alerts.allElementsBoundByIndex.compactMap { alert -> [String: Any]? in
+            guard let snapshot = try? alert.snapshot() else { return nil }
+            guard let button = alert.buttons.allElementsBoundByIndex.last, let was = try? button.snapshot().frame else {
+                return serialize(snapshot)
+            }
+            let seen = button.frame
+            func miss(_ turn: (CGRect) -> CGRect) -> CGFloat {
+                let at = turn(was)
+                return abs(at.midX - seen.midX) + abs(at.midY - seen.midY)
+            }
+            guard miss({ $0 }) > 2 else { return serialize(snapshot) }
+            let screen = Handler.folds ? Handler.lit().size : springboard.windows.firstMatch.frame.size
+            let turns: [(CGRect) -> CGRect] = [
+                { $0 },
+                { CGRect(x: screen.width - $0.maxY, y: $0.minX, width: $0.height, height: $0.width) },
+                { CGRect(x: $0.minY, y: screen.height - $0.maxX, width: $0.height, height: $0.width) },
+                { CGRect(x: screen.width - $0.maxX, y: screen.height - $0.maxY, width: $0.width, height: $0.height) },
+            ]
+            return serialize(snapshot, turns.min { miss($0) < miss($1) }!)
+        }
+    }
+
+    private func serialize(_ node: XCUIElementSnapshot, _ turn: (CGRect) -> CGRect = { $0 }) -> [String: Any] {
+        let frame = turn(node.frame)
         var out: [String: Any] = [
             "type": typeName(node.elementType),
-            "frame": [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height],
+            "frame": Handler.numbers(frame),
         ]
         if !node.identifier.isEmpty { out["identifier"] = node.identifier }
         if !node.label.isEmpty { out["label"] = node.label }
@@ -143,7 +231,7 @@ final class Handler {
         if !node.isEnabled { out["enabled"] = false }
         if node.isSelected { out["selected"] = true }
         if Handler.typesInto.contains(node.elementType), Handler.hasKeyboardFocus(node) { out["focused"] = true }
-        if !node.children.isEmpty { out["children"] = node.children.map { serialize($0) } }
+        if !node.children.isEmpty { out["children"] = node.children.map { serialize($0, turn) } }
         return out
     }
 
@@ -197,9 +285,18 @@ final class Handler {
 
     /// A coordinate in screen points.
     private func coordinate(_ anchor: XCUIElement, _ offset: CGVector) -> XCUICoordinate {
-        let origin = anchor.elementType == .alert ? anchor.frame.origin : .zero
+        var anchor = anchor
+        if Handler.folds, let app = anchor as? XCUIApplication { anchor = window(of: app) }
+        let origin = anchor is XCUIApplication ? .zero : anchor.frame.origin
         return anchor.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: offset.dx - origin.x, dy: offset.dy - origin.y))
+    }
+
+    /// On an opened folding iPhone XCTest places an app by the size of the outer screen, but its windows right.
+    private func window(of app: XCUIApplication) -> XCUIElement {
+        let size = Handler.sides(Handler.lit().size)
+        return app.windows.allElementsBoundByIndex.first { Handler.sides($0.frame.size) == size }
+            ?? app.windows.firstMatch
     }
 
     private func press(_ body: [String: Any]) -> Response {

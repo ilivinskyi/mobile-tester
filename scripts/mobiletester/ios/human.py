@@ -22,6 +22,9 @@ from .simctl import SimctlError
 
 CRASH_COMMAND = "idt crashes"
 REACTION_S = 0.3
+# Where a back swipe starts inside an iPad window: nearer its edge the finger takes hold of the edge and resizes it.
+# Measured on iPadOS 27: from 1 pt the window got narrower, from 6 to 20 pt nothing happened, from 30 it went back.
+WINDOW_BACK_PT = 34
 # A device writes the crash report a few seconds after the app dies; look this long after it stopped running.
 DEVICE_CRASH_WINDOW_S = 20
 
@@ -164,25 +167,30 @@ class Driver:
         }
         return self.swipe(*moves[direction], action=f"scroll-{direction}")
 
-    def back(self, keyboard_top: float | None = None) -> Outcome:
+    def back(self, keyboard_top: float | None = None, window: Bounds | None = None) -> Outcome:
         """The interactive back swipe: from the left edge past the middle, at a natural height above the keyboard.
 
         Measured on an iOS 27 simulator: swipes to 75% of the width went back 17 of 18 times at 700-1400 pt/s;
-        to 62% only 5 of 9. A person who means "back" swipes far.
+        to 62% only 5 of 9. A person who means "back" swipes far. `window`: the app's own, when it doesn't fill the
+        screen; the swipe starts a little inside it.
         """
         w, h = self._display()
+        left, top, start = 0, 0, 1
+        if window:
+            left, top, w, h, start = window.left, window.top, window.width, window.height, WINDOW_BACK_PT
+            keyboard_top = keyboard_top - top if keyboard_top and keyboard_top < window.bottom else None
         lowest = min(h * 0.65, keyboard_top - 20) if keyboard_top else h * 0.65  # 20: the swipe drifts by up to 15
-        y = round(self._uniform((min(h * 0.35, lowest * 0.7), lowest)))
-        return self.swipe(1, y, round(w * self._uniform((0.75, 0.88))), y + self.rng.randint(-15, 15),
+        y = top + round(self._uniform((min(h * 0.35, lowest * 0.7), lowest)))
+        return self.swipe(left + start, y, left + round(w * self._uniform((0.75, 0.88))), y + self.rng.randint(-15, 15),
                           ms=round(self._uniform((180, 280))), action="back-gesture")
 
     def home(self) -> Outcome:
         return self._perform("home", self.runner.home, via="home button")
 
-    def key(self, name: str, keyboard_top: float | None = None) -> Outcome:
+    def key(self, name: str, keyboard_top: float | None = None, window: Bounds | None = None) -> Outcome:
         name = name.lower()
         if name == "back":
-            return self.back(keyboard_top)
+            return self.back(keyboard_top, window)
         if name == "home":
             return self.home()
         labels = {"enter": "return", "return": "return", "delete": "delete", "backspace": "delete",

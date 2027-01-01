@@ -9,12 +9,26 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .ui import Element
 
 PREVIEW_LONG_EDGE = 960
 _PALETTE = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#008080", "#f032e6", "#9a6324"]
+
+
+_EXIF_ORIENTATION = 0x0112
+
+
+def upright(png: bytes) -> bytes:
+    """A screenshot the way a person sees the screen. A turned iPhone or iPad sends the pixels of the upright screen
+    with a tag that says how to turn them; read without it, every position on the picture is wrong."""
+    image = Image.open(io.BytesIO(png))
+    if image.getexif().get(_EXIF_ORIENTATION, 1) == 1:
+        return png
+    out = io.BytesIO()
+    ImageOps.exif_transpose(image).save(out, "PNG", compress_level=1)
+    return out.getvalue()
 
 
 def _font(size: int) -> ImageFont.ImageFont:

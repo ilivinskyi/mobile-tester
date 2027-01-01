@@ -194,6 +194,13 @@ class Snapshot:
     elements: list[Element] = field(default_factory=list)
     # False on iOS, whose tree doesn't say what is painted last: a list may come after the bar floating over it.
     paint_order_known: bool = True
+    # Where the app is when it doesn't fill the screen (an iPad window, Split View); None when it does.
+    window: Bounds | None = None
+
+    @property
+    def app_area(self) -> Bounds:
+        """The part of the screen the app is drawn in; gestures meant for the app stay inside it."""
+        return self.window or self.screen
 
     def find(self, index: int) -> Element:
         for el in self.elements:

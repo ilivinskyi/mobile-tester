@@ -6,6 +6,8 @@ The on-screen keyboard lives in its own windows; it is kept out of the element l
 area that taps must avoid, plus the keys typing needs. A third-party keyboard (Grammarly, Gboard, ...) runs in
 its own process: its window has Key elements but no Keyboard, and its frames start again at (0, 0) inside the
 view that hosts it, so they are moved back onto the screen (to_screen).
+An app in a window of its own (iPad windows, Split View, an iPhone app on an iPad) is counted from its own corner
+too: `place` moves it to where the window is.
 """
 
 from __future__ import annotations
@@ -93,6 +95,38 @@ def to_screen(node: dict, offset: tuple[float, float] = (0, 0)) -> dict:
     return out
 
 
+def _moved(node: dict, start: list[float], onto: list[float]) -> dict:
+    """A copy of the subtree with its frames moved (and scaled) from the window `start` to where it is, `onto`."""
+    sx, sy = (onto[2] / start[2] if start[2] else 1, onto[3] / start[3] if start[3] else 1)
+    out = dict(node)
+    if f := node.get("frame"):
+        out["frame"] = [onto[0] + (f[0] - start[0]) * sx, onto[1] + (f[1] - start[1]) * sy, f[2] * sx, f[3] * sy]
+    if _children(node):
+        out["children"] = [_moved(c, start, onto) for c in _children(node)]
+    return out
+
+
+def place(data: dict) -> dict:
+    """The runner's answer with every frame in points of the screen.
+
+    Only an app that doesn't fill the screen comes with a `layout`: the screen's size and where each of the app's
+    windows is, in the order of the tree. The result has `screen` and `window` (the app's main window) instead.
+    """
+    layout = data.get("layout")
+    if not layout:
+        return data
+    root, live = data["tree"], layout["windows"]
+    windows = _children(root)
+    if not live or not windows:
+        return {k: v for k, v in data.items() if k != "layout"}
+    if len(live) != len(windows):  # a window came or went between the two looks
+        live = [live[0]] * len(windows)
+    placed = [_moved(w, w.get("frame") or onto, onto) for w, onto in zip(windows, live, strict=True)]
+    main = next((w["frame"] for w in placed if not _is_keyboard_window(w)), placed[0]["frame"])
+    return {**{k: v for k, v in data.items() if k != "layout"}, "tree": {**root, "frame": main, "children": placed},
+            "screen": [0, 0, *layout["screen"]], "window": main}
+
+
 def _is_interactive(node: dict) -> bool:
     t = node.get("type", "")
     return t in TAPPABLE or t in EDITABLE or t in SCROLLABLE
@@ -144,9 +178,16 @@ def _under_bars(elements: list[Element], bars: list[tuple[Bounds, list[int]]]) -
 
 
 def parse(data: dict, bundle_id: str = "") -> tuple[Snapshot, Keyboard | None]:
-    """`data` is the runner's /tree answer: {"tree": app snapshot, "alerts": [SpringBoard alerts]}."""
+    """`data` is the runner's /tree answer, placed: {"tree": app snapshot, "alerts": [SpringBoard alerts]}, and for an
+    app that doesn't fill the screen also `screen` and `window`."""
     root = data["tree"]
-    screen = _bounds(root.get("frame"))
+    screen = _bounds(data.get("screen") or root.get("frame"))
+    window_area = _bounds(data["window"]).clip(screen) if data.get("window") else None
+    if window_area == screen:
+        window_area = None
+    app_height = (window_area or screen).height
+    # What an app's window doesn't show is not on the screen either, whatever is next to it.
+    visible = [_bounds(w.get("frame")).clip(screen) if window_area else screen for w in _children(root)]
     elements: list[Element] = []
     keyboard_areas: list[Bounds] = []
     keys: list[Key] = []
@@ -155,7 +196,7 @@ def parse(data: dict, bundle_id: str = "") -> tuple[Snapshot, Keyboard | None]:
 
     def visit(node: dict, depth: int, inside_interactive: bool, z: list[int], outer: Element | None = None) -> None:
         t = node.get("type", "")
-        bounds = _bounds(node.get("frame")).clip(screen)
+        bounds = _bounds(node.get("frame")).clip(visible[z[1]] if z[0] == 0 else screen)
         interactive = _is_interactive(node)
         own = _own_label(node)
         tappable = bounds.width >= MIN_VISIBLE_PX and bounds.height >= MIN_VISIBLE_PX
@@ -197,7 +238,7 @@ def parse(data: dict, bundle_id: str = "") -> tuple[Snapshot, Keyboard | None]:
                 elements.append(el)
                 outer = el if el.interactive else outer
         swallows = interactive and t not in SCROLLABLE
-        if t in BARS and bounds.height <= 0.3 * screen.height:  # SwiftUI's Toolbar can be a container of the whole page
+        if t in BARS and bounds.height <= 0.3 * app_height:  # SwiftUI's Toolbar can be a container of the whole page
             bars.append((bounds, z))
         if t in BARS and len(z) > 2:
             # Bars float above the content scrolling under them, whatever their place in the tree.
@@ -234,8 +275,8 @@ def parse(data: dict, bundle_id: str = "") -> tuple[Snapshot, Keyboard | None]:
             area = Bounds(min(area.left, b.left), min(area.top, b.top), max(area.right, b.right),
                           max(area.bottom, b.bottom))
         keyboard = Keyboard(area=area, keys=keys, third_party=third_party)
-    return (Snapshot(screen=screen, rotation=0, package=bundle_id, elements=elements, paint_order_known=False),
-            keyboard)
+    return (Snapshot(screen=screen, rotation=0, package=bundle_id, elements=elements, paint_order_known=False,
+                     window=window_area), keyboard)
 
 
 def _keys(keyboard: dict, screen: Bounds, only: tuple[str, ...] = ("Key", "Button")) -> list[Key]:
@@ -254,8 +295,10 @@ def screen_title(snapshot: Snapshot) -> str:
 
     The status bar (clock, carrier) is above STATUS_BAR_PT and changes on its own, so it never counts.
     """
+    area = snapshot.app_area
+    top = max(area.top, STATUS_BAR_PT)
     texts = [e for e in snapshot.elements if e.cls == "StaticText"
-             and STATUS_BAR_PT <= e.bounds.top < snapshot.screen.height * 0.2]
+             and top <= e.bounds.top < area.top + area.height * 0.2]
     return min(texts, key=lambda e: e.bounds.top).label if texts else ""
 
 

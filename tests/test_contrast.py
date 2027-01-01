@@ -59,6 +59,10 @@ def test_command_lists_only_low_contrast_texts(tmp_path, capsys):
     assert commands.print_contrast({"screenshot": None}, 4.5, "adt") == 2
 
 
+def test_nothing_measured_is_not_a_pass():
+    assert "all 0" not in contrast.lines([])[0] and "nothing measured" in contrast.lines([])[0]
+
+
 def test_photo_and_gradient_boxes_are_skipped():
     img = Image.new("RGB", (200, 50))
     for x in range(200):  # a gradient: many colours, no single background

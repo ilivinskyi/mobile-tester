@@ -29,7 +29,7 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from ..core import cleanup, state
+from ..core import annotate, cleanup, state
 from ..core.proc import detached_kwargs, runs, terminate
 from . import devicectl, signing
 
@@ -470,7 +470,7 @@ class Runner:
         return self.call("POST", "/tree", {"bundle_id": bundle_id})
 
     def screenshot(self) -> bytes:
-        return self.call("GET", "/screenshot", timeout=30)
+        return annotate.upright(self.call("GET", "/screenshot", timeout=30))
 
     def press(self, x: float, y: float, seconds: float, bundle_id: str = SPRINGBOARD, key: bool = False) -> None:
         """`key`: a key of the keyboard, so an alert found a moment ago is still there."""

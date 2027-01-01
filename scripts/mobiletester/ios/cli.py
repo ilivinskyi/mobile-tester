@@ -65,7 +65,11 @@ def _print_observation(obs: device.Observation, as_json: bool, bounds: bool = Fa
     s = obs.snapshot
     where = obs.bundle_id + (f' "{obs.title}"' if obs.title else "")
     print(f"screen: {where}  fp={obs.fingerprint}  {s.screen.right}x{s.screen.bottom} pt")
-    if obs.bundle_id == runner.SPRINGBOARD and obs.app_state is not None:
+    if s.window:
+        print(f"window: the app is {s.window.width}x{s.window.height} pt at ({s.window.left},{s.window.top}), not full "
+              "screen; positions are points of the whole screen. Another app's window in front of it isn't seen here: "
+              "check the preview")
+    if obs.bundle_id == runner.SPRINGBOARD and obs.app_state not in (None, runner.FOREGROUND):
         print(f"note: the app is not in the foreground ({device.state_name(obs.app_state)}); this is SpringBoard "
               "(home screen or a system alert)")
     if obs.keyboard:
@@ -481,9 +485,9 @@ def cmd_key(args, dev: Device) -> int:
     outcome = None
     if args.name.lower() in ("enter", "return"):
         _guard_return(dev, driver, args.allow_risk)
-    kb = device.read_screen(dev)[1] if args.name.lower() == "back" else None
+    snap, kb = device.read_screen(dev)[:2] if args.name.lower() == "back" else (None, None)
     for _ in range(args.repeat):
-        outcome = driver.key(args.name, kb.area.top if kb else None)
+        outcome = driver.key(args.name, kb.area.top if kb else None, snap.window if snap else None)
     print(f"key {args.name} x{args.repeat}" + (" (left-edge swipe)" if args.name.lower() == "back" else ""))
     if args.name.lower() == "back" and outcome.changed is False:
         print("note: the back swipe didn't change the screen. Some screens turn the gesture off or have nothing to go "
@@ -507,7 +511,7 @@ def cmd_scroll(args, dev: Device) -> int:
         area = snap.find(args.index).bounds
     else:
         scrollables = [e for e in snap.elements if e.scrollable]
-        area = max(scrollables, key=lambda e: e.bounds.area).bounds if scrollables else snap.screen
+        area = max(scrollables, key=lambda e: e.bounds.area).bounds if scrollables else snap.app_area
     area = _above_keyboard(area, kb)
     outcome = _driver(dev, args).scroll(args.direction, area)
     print(f"scroll {args.direction} in {area}")
@@ -605,16 +609,27 @@ def cmd_env(args, dev: Device) -> int:
         print("restored: " + (", ".join(restored) or "nothing was changed"))
         return EXIT_OK
     wanted = {k: v for k, v in (("appearance", {"on": "dark", "off": "light"}.get(args.dark)),
-                                ("content_size", args.text_size)) if v}
+                                ("content_size", args.text_size),
+                                ("increase_contrast", {"on": "enabled", "off": "disabled"}.get(args.increase_contrast)),
+                                ("rtl", args.rtl)) if v}
     if not wanted:
-        print("nothing to change: pass --dark or --text-size (or --reset)")
+        print("nothing to change: pass --dark, --text-size, --increase-contrast or --rtl (or --reset)")
         return EXIT_USAGE
     for setting, value in wanted.items():
+        if setting == "rtl":
+            if value == "on":
+                restore.remember(dev.udid, "rtl", "off")
+            else:
+                restore.forget(dev.udid, ["rtl"])
+            continue
         restore.remember(dev.udid, setting, simctl.ui_get(dev.udid, setting))
         simctl.ui_set(dev.udid, setting, value)
     session.log_action(dev.udid, {"action": "env", "mode": "setup", **wanted})
     print("changed: " + ", ".join(f"{k} {v}" for k, v in wanted.items())
-          + ". `env --reset` or `session end` puts it back.")
+          + ". `env --reset` or `session end` puts it back."
+          + (" The layout direction is set when idt launches the app: `app launch` or `app reset` it now, then check "
+             "on the screenshot that it turned. An app opened by a link or from the home screen isn't mirrored."
+             if args.rtl else ""))
     return EXIT_OK
 
 
@@ -845,13 +860,24 @@ def cmd_record(args, dev: Device) -> int:
         case "start":
             if dev.physical and not dev.found.can_record:
                 raise capture.CaptureError(DEVICE_RECORD_LIMIT)
-            pid = capture.record_start(dev.udid, Path(args.out), physical=dev.physical)
+            pid = _record(dev, Path(args.out))
             print(f"recording -> {Path(args.out).resolve()} (pid {pid})")
         case "stop":
             path = capture.record_stop(dev.udid, discard=args.discard)
             print("recording discarded" if args.discard else f"recording saved: {path}" if path
                   else "no recording was running")
     return EXIT_OK
+
+
+def _record(dev: Device, out: Path) -> int:
+    display = None
+    displays = {} if dev.physical else simctl.displays(dev.udid)
+    if len(displays) > 1:
+        facts = _ready(dev).facts(refresh=True)  # it may have been folded since
+        display = simctl.lit_display(displays, facts["screen"], facts["scale"])
+        print("note: a folding iPhone: the video shows only the screen that is lit now. After folding, stop the "
+              "recording and start a new one")
+    return capture.record_start(dev.udid, out, physical=dev.physical, display=display)
 
 
 def cmd_clip(args, dev: Device) -> int:
@@ -910,7 +936,7 @@ def cmd_session(args, dev: Device) -> int:
             if args.record and dev.physical and not dev.found.can_record:
                 print(f"note: no recording: {DEVICE_RECORD_LIMIT}")
             elif args.record:
-                capture.record_start(dev.udid, directory / "videos" / "session.mp4", physical=dev.physical)
+                _record(dev, directory / "videos" / "session.mp4")
                 started.append("recording")
             active = session.active(dev.udid)
             active["started_capture"] = started
@@ -1106,9 +1132,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("bio", help="Face ID / Touch ID on a simulator: enroll, then present a match or a failure")
     p.add_argument("action", choices=["enroll", "match", "fail"])
 
-    p = sub.add_parser("env", help="config stress on a simulator: dark mode, text size (restored at session end)")
+    p = sub.add_parser("env", help="config stress on a simulator: dark mode, text size, increased contrast, RTL "
+                                   "(restored at session end)")
     p.add_argument("--dark", choices=["on", "off"])
     p.add_argument("--text-size", dest="text_size", choices=list(simctl.CONTENT_SIZES))
+    p.add_argument("--increase-contrast", dest="increase_contrast", choices=["on", "off"],
+                   help="Settings > Accessibility > Display & Text Size > Increase Contrast")
+    p.add_argument("--rtl", choices=["on", "off"], help="launch apps with a right-to-left layout, texts unchanged")
     p.add_argument("--reset", action="store_true", help="put back everything env changed")
 
     p = sub.add_parser("permissions", help="grant, revoke or reset an app's privacy permissions (simulators)")

@@ -37,6 +37,27 @@ def run(*args: str, timeout: float = 120, input_: bytes | None = None) -> bytes:
     return proc.stdout
 
 
+def parse_displays(listing: str) -> dict[str, tuple[int, int]]:
+    """Screen ID -> width and height in pixels of the built-in screens, out of `simctl io enumerate`. Every simulator
+    also has others, for a TV or CarPlay."""
+    displays = {}
+    for block in listing.split("Screen ID: ")[1:]:
+        size = re.search(r"Pixel Size: \{(\d+), (\d+)\}", block)
+        if size and "Screen Type: Integrated" in block:
+            displays[block.split()[0]] = (int(size[1]), int(size[2]))
+    return displays
+
+
+def displays(udid: str) -> dict[str, tuple[int, int]]:
+    return parse_displays(run("io", udid, "enumerate").decode(errors="replace"))
+
+
+def lit_display(displays: dict[str, tuple[int, int]], screen: list[float], scale: float) -> str:
+    """The display of a folding iPhone that has the size the person sees."""
+    wanted = sorted(side * scale for side in screen)
+    return min(displays, key=lambda d: sum(abs(a - b) for a, b in zip(sorted(displays[d]), wanted, strict=True)))
+
+
 @dataclass
 class Simulator:
     udid: str
@@ -56,8 +77,11 @@ class Simulator:
 
 
 def runtime_name(identifier: str) -> str:
-    """'com.apple.CoreSimulator.SimRuntime.iOS-27-0' -> 'iOS 27.0'."""
-    match = re.search(r"SimRuntime\.(\w+?)-(\d+(?:-\d+)*)$", identifier)
+    """'com.apple.CoreSimulator.SimRuntime.iOS-27-0' -> 'iOS 27.0'.
+
+    A device can have a runtime of its own, named after its model: the iPhone Duo's is 'iOS-27-2-iPhone19-4'.
+    """
+    match = re.search(r"SimRuntime\.(\w+?)-(\d+(?:-\d+)*)(?:-[A-Za-z]\w*(?:-\w+)*)?$", identifier)
     if not match:
         return identifier
     return f"{match.group(1)} {match.group(2).replace('-', '.')}"
@@ -164,9 +188,14 @@ def uninstall(udid: str, bundle_id: str) -> None:
     run("uninstall", udid, bundle_id)
 
 
+# What Xcode's "Right-to-Left Pseudolanguage" passes to an app: mirrored layout, texts in their own language.
+RTL_ARGUMENTS = ("-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES")
+
+
 def launch(udid: str, bundle_id: str) -> int | None:
-    """Launch and return the pid ('com.example: 1234')."""
-    out = run("launch", udid, bundle_id).decode()
+    """Launch and return the pid ('com.example: 1234'); mirrored while `idt env --rtl on` is in force."""
+    arguments = RTL_ARGUMENTS if restore.pending(udid).get("rtl") else ()
+    out = run("launch", udid, bundle_id, *arguments).decode()
     match = re.search(r":\s*(\d+)", out)
     return int(match.group(1)) if match else None
 
@@ -253,7 +282,7 @@ CONTENT_SIZES = ("extra-small", "small", "medium", "large", "extra-large", "extr
 
 
 def ui_get(udid: str, setting: str) -> str:
-    """`appearance` (light/dark) or `content_size` (text size) of a simulator."""
+    """`appearance` (light/dark), `content_size` (text size) or `increase_contrast` of a simulator."""
     return run("ui", udid, setting).decode().strip()
 
 
@@ -261,11 +290,14 @@ def ui_set(udid: str, setting: str, value: str) -> None:
     run("ui", udid, setting, value)
 
 
+UI_SETTINGS = ("appearance", "content_size", "increase_contrast")
+
+
 def ui_restore(udid: str) -> dict[str, str | None]:
-    """Put back appearance and text size changed by `idt env`; returns what was restored."""
+    """Put back appearance, text size and contrast changed by `idt env`; returns what was restored."""
     saved = restore.pending(udid)
     for setting, original in saved.items():
-        if original and setting in ("appearance", "content_size"):
+        if original and setting in UI_SETTINGS:
             ui_set(udid, setting, original)
     restore.forget(udid)
     return saved

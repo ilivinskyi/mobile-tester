@@ -49,7 +49,7 @@ class Device:
         return devicectl if self.physical else simctl
 
     def facts(self, refresh: bool = False) -> dict:
-        """Screen size in points and scale, cached per simulator (they don't change while it runs)."""
+        """Screen size in points and scale, cached per simulator. Only turning or folding it changes them."""
         path = state.device_dir(self.udid) / "facts.json"
         cached = None if refresh else state.read_json(path)
         if cached is None:
@@ -173,6 +173,7 @@ class Observation:
             "title": self.title,
             "fingerprint": self.fingerprint,
             "screen": [s.screen.right, s.screen.bottom],
+            "window": _box(s.window) if s.window else None,
             "preview_scale": self.scale,
             "preview": str(self.preview) if self.preview else None,
             "screenshot": str(self.screenshot) if self.screenshot else None,
@@ -187,10 +188,17 @@ def _box(b: Bounds) -> list[int]:
     return [b.left, b.top, b.right, b.bottom]
 
 
+UNREADABLE_HOME = ("note: on a folding iPhone XCTest reports wrong places for home screen icons, so they "
+                   "are not listed. Open the preview and use `idt tap --preview-xy X Y`, or `idt app launch`")
+
+
 def read_screen(dev: Device, bundle_id: str | None = None) -> tuple[Snapshot, Keyboard | None, str, int | None, dict]:
     target, app_state = dev.target(bundle_id)
-    raw = dev.runner.tree(target)
+    raw = hierarchy.place(dev.runner.tree(target))
     snap, keyboard = hierarchy.parse(raw, target)
+    size = [snap.screen.width, snap.screen.height]
+    if ("window" in raw or "unreadable" in raw) and size != [round(side) for side in dev.facts()["screen"]]:
+        dev.remember_screen(*size)  # a folding iPhone was opened, closed or turned
     return snap, keyboard, target, app_state, raw
 
 
@@ -224,13 +232,15 @@ def observe(dev: Device, bundle_id: str | None = None, save_dir: Path | None = N
                 setattr(obs, attr, copy)
     state.write_json(ddir / "latest.json", obs.to_dict())
     # Screens visited: the session's screen list (`idt screens`) and `report diff` between runs.
-    screen_title = screens.title(snap.elements, snap.screen.bottom)
+    screen_title = screens.title(snap.elements, snap.app_area.height, snap.app_area.top)
     visits = screens.record(session.run_dir(dev.udid), fp, screen_title, screens.controls(snap.elements),
                             target)
     if visits == 1 and shot is not None:
         # A screen's first visit: flag unreadable text right away, with the screenshot already taken.
         note = contrast.first_visit_note(shot.read_bytes(), snap.elements, snap.screen.right, "idt")
         obs.notes = [note] if note else []
+    if raw.get("unreadable"):
+        obs.notes.append(UNREADABLE_HOME)
     session.log_action(dev.udid, {"action": "observe", "mode": "read", "fp": fp,
                                   "screen": f"{target} {title}".strip(), "title": screen_title})
     return obs
@@ -246,7 +256,7 @@ def last_snapshot(udid: str) -> tuple[Snapshot, Keyboard | None, dict]:
         raise LookupError("no observation yet: run `idt observe` first")
     w, h = data["screen"]
     snap = Snapshot(Bounds(0, 0, w, h), 0, data["package"], [Element.from_dict(e) for e in data["elements"]],
-                    paint_order_known=False)
+                    paint_order_known=False, window=Bounds(*data["window"]) if data.get("window") else None)
     kb = data.get("keyboard")
     keyboard = Keyboard(Bounds(*kb["area"]), [Key(k["label"], k["identifier"], Bounds(*k["bounds"]))
                                               for k in kb["keys"]]) if kb else None

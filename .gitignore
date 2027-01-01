@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Device state and evidence produced by the skills
+.mobile-tester/
+reports/
+
+# Internal documents stay on this computer
+docs/
+
+# Per-app test credentials
+*.local.yaml
+*.local.yml
+.env

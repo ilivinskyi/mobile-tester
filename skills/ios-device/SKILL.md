@@ -67,6 +67,15 @@ Choosing a target, in order of preference:
 When the keyboard is up, `observe` says so; taps below its top edge would hit keys, so targets behind it are refused (exit 4).
 Exit codes: 4 not found or covered, 5 guardrail block, 6 decision needed (e.g. a character no key types).
 
+## Windows and folding iPhones
+
+- **An app in a window** (iPad windows, Split View, an iPhone app on an iPad): `observe` prints a `window:` line, and every command works as usual.
+  When another app's window lies in front of it, `idt` doesn't notice, and a tap would hit that other window: look at the preview first.
+- **A folding iPhone** (iPhone Duo): `idt` follows the screen that is lit. Run `idt observe` after each fold; positions from before it are wrong.
+  Folding is done in the Simulator app or by the person holding the phone; `idt` has no command for it.
+  Home screen icons aren't listed there, because XCTest reports wrong places for them: use the preview with `idt tap --preview-xy X Y`, or `idt app launch`.
+  A video shows only the screen that was lit when the recording started. After folding, run `idt record stop` and then `idt record start --out RUN/videos/<name>.mp4`; cut clips from that second video with `idt clip --video RUN/videos/<name>.mp4 ...`.
+
 ## Guardrails - never bypass
 
 - Elements marked `RISK:payment`, `RISK:message` or `RISK:account` are refused (exit 5, `BLOCKED`).
@@ -90,6 +99,9 @@ Exit codes: 4 not found or covered, 5 guardrail block, 6 decision needed (e.g. a
 
 ## Known limits
 
+- Windows, landscape and folding were tried on simulators only (iPad Pro 13-inch, iPhone 18 Pro and iPhone Duo with iOS 27.2), not on real devices; Stage Manager and two windows of one app weren't tried.
+- An iPhone connected to an external display may be taken for a folding one: disconnect the display before testing.
+- On a busy Mac the back swipe sometimes misses (up to one in a few tries): repeat it once before you draw a conclusion.
 - Real-device support is new (tried on one iPhone, over USB and Wi-Fi): if a step fails in a way these instructions don't cover, tell the user what failed instead of working around it.
 - Real devices: no app log streaming yet; crash reports work.
   Video only where Xcode offers recording for the device (`note: no recording` at session start otherwise, e.g. on an iPhone 15 Pro Max): screenshots are the evidence then.

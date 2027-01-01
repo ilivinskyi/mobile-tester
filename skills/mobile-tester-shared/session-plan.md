@@ -17,11 +17,11 @@ Fill in the rest from the answer, the app profile, the config and the device lis
 | Ticket | a key or URL in the request: read it with Jira tools when available (summary, description, acceptance criteria); otherwise the user's paste |
 | Mode | explore by default; repro for a bug ticket; test-case for a test-case file; retest when they mention a new build with fixes; memory for leaks or slowness over time; ui-review for layout or accessibility |
 | Charter | the ticket, or what they asked for; for explore without either, the first entries of `about.main_flows`. `about.not_in_scope` is always out |
-| Device | the only ready one, else a saved test device; a personal phone only when it's the only choice or they asked for it |
+| Device | the only ready one, else a saved test device; a personal phone only when it's the only choice or they asked for it. When the profile has `target_devices`, prefer one of those, and say in the plan which ones this session leaves out |
 | Build | installed when a matching version is; a file path in the request means installing it |
 | Login, start state | the profile's `login` and `reset.strategy` |
 | Time box | from the request, else the config's default |
-| Extra checks | what they asked for, plus the mode guide's usual ones (explore: offline, the app killed in the background, a permission taken away; ui-review: font size, dark mode, landscape, RTL) |
+| Extra checks | what they asked for, plus the mode guide's usual ones (explore: offline, the app killed in the background, a permission taken away; ui-review: font size, display size, dark mode, landscape, RTL, and the screen sizes in `target_devices`) |
 | Telemetry | on when they asked for numbers or it's a benchmark run, else the config's default (off) |
 
 A missing `about.description` in the profile is a gap: ask the first onboarding question ("What is your app about?") and save the answer.

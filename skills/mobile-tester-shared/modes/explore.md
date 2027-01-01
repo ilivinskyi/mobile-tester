@@ -49,10 +49,15 @@ Work area by area, like a curious, slightly impatient user:
 - **Interruptions:** back in the middle of a flow (iOS: the edge swipe and the app's back button), app switch, stop and relaunch, notification permission denied.
   Rotate with unsaved input on every form and on screens with state (typed text, a selection, a scroll position): on Android `adt rotate landscape`, then `adt rotate portrait`; it works on phones too, and a test device needs no approval. Typed text, selections and open dialogs must survive. On an iOS simulator `idt rotate landscape` and `idt rotate portrait`.
   On Android also `adt app kill-background` in the middle of a flow (the process killed to free memory: the screen must come back as it was), and `permissions revoke` while the app is in the background.
+  A phone call during a main flow, on an Android emulator: `adt call start`, wait about three seconds for the banner, look, then `adt call end`. Sound, video, a timer or a recording must stop and come back properly.
+  Battery saver, on Android: `adt env --battery-saver on`. Animations, background updates and location may slow down, but nothing may break.
 - **Links:** `app links` lists the links the app declares; open them with `open` from a cold start (`--cold`) and while the app runs, then press back.
 - **Offline:** on Android, `adt net offline` before a submit, a search or loading more, then `net online`: look for endless spinners, lost or doubled submissions, wrong messages.
+- **Slow network:** on Android 13 or later, `adt net slow`, then `net online`. It limits downloads only. Look for screens that stay empty without a sign of loading, a button that can be pressed twice while it waits, and results that arrive after you have left the screen.
 - **State:** does entered data, login or unfinished work survive a restart? Do changes show up everywhere they should?
 - **Prompts:** permissions, consent and rating prompts: follow the autopilot defaults, note how they behave and what they cover.
+  When a main flow needs a permission (the camera for a scanner, location for a map), test both answers: first deny it and see whether the app explains what is missing and how to turn it on, then allow it (`permissions grant`, or a reset and the prompt again) and finish the flow. With only "deny" tested, the flow itself is untested.
+  Android 12 and older show no notification prompt at all: name the version you tested, and don't report the missing prompt as a bug there.
 - **External handoffs:** links that open the browser, login custom tabs, store pages: does the app recover when you come back?
 - **Errors:** what does the user see when something fails, and is it true (a rejected search reported as "we're offline" is a bug)?
 

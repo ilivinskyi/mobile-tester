@@ -20,6 +20,10 @@ about:
   not_in_scope: []            # areas that exist but must not be tested, and why
   glossary: {}                # app or domain terms and what they mean, e.g. {"<term>": "<meaning>"}
 
+# Devices that matter for this app, most important first: what the users have, and the smallest and largest screen.
+# Important ones a session didn't test are listed in its report under "not covered".
+target_devices: []            # e.g. ["Pixel 8, Android 16", "small phone, about 360 dp wide", "iPad mini"]
+
 login:
   method: guest               # guest | secrets | manual | hook
   # secrets: credentials in secrets.local.yaml (gitignored, filled in by the user)

@@ -38,7 +38,7 @@ When the request already answers one of them (an app description pasted with the
 | From | Fills |
 |---|---|
 | 1. The app | `about.description` in the user's own words (don't summarise it away); `about.users`, `main_flows`, `rules`, `roles`, `integrations`, `glossary`; `about.not_in_scope` and `outside_scope.not_ready` for areas they call unfinished or off-limits; `risky_areas`; `login.method` (`guest`, `secrets`, `manual` or `hook`, as in the template) |
-| 2. Testing | the first session's mode, charter and time box; the device; extra checks; Jira; `autopilot.enabled` (off only when they want to approve each step); telemetry when they want numbers |
+| 2. Testing | the first session's mode, charter and time box; the device; `target_devices` when they name the phones or tablets that matter (never guess them); extra checks; Jira; `autopilot.enabled` (off only when they want to approve each step); telemetry when they want numbers |
 | 3. Never | `forbidden` (their list on top of the standard one in [autopilot.md](autopilot.md)) and `grants` (what they explicitly allow) |
 | Login method | `reset.strategy`: `clear-data` when the login can be redone without the user (guest, secrets file, login hook), otherwise `restart` |
 

@@ -52,6 +52,7 @@ Actions (`tap`, `type`, `key`, `scroll`, `swipe`) end with the new element list 
 - `#id` accessibility identifier; with `--bounds`, `@(x,y)` center and `WxH` size in points. `Other` containers show no type.
 - Flags: `click checked/unchecked scroll edit password selected disabled RISK:<category>`.
 - Navigation bars, tab bars and toolbars count as drawn above the content scrolling under them.
+- `window:` line: the app doesn't fill the screen (an iPad window, Split View, an iPhone app on an iPad). Positions are still points of the whole screen, so taps work as usual.
 - System alerts (SpringBoard) are listed after the app's elements and are on top.
 - The keyboard is not in the list: `observe` prints its area, and taps on elements behind it are refused.
 
@@ -73,8 +74,8 @@ Taps on an element go to a random point near its center that no other control co
 | `tap ... --long` | long press, 0.7-1.0 s |
 | `tap ... --allow-risk "APPROVAL"` | only after explicit user approval; logged to `guard_log.jsonl` |
 | `type "TEXT" [--index N] [--submit]` | Apple's keyboard only (a third-party keyboard exits 6); taps the field first with `--index` and waits up to 3 s for the keyboard, then presses each key on the on-screen keyboard, switching shift and the number and symbol layers; `--submit` presses return; exit 6 when a character is on no key, or no keyboard is shown |
-| `key back` | left-edge swipe to 75-88% of the width; prints a note when the screen didn't change |
-| `key home` | the home button |
+| `key back` | left-edge swipe to 75-88% of the width; in a window it starts 34 points inside, because a swipe from the very edge changes the window's size; prints a note when the screen didn't change |
+| `key home` | the home button; on a folding iPhone the swipe up from the bottom edge |
 | `key enter\|delete\|space [--repeat N]` | the keyboard's return, delete or space key |
 | `scroll up/down/left/right [--index N]` | direction the content moves into view; default area is the largest scrollable |
 | `swipe X1 Y1 X2 Y2 [--ms N]` | screen points; endpoints wobble slightly in human mode |
@@ -96,7 +97,7 @@ Taps on an element go to a random point near its center that no other control co
 | `app links BUNDLE [--app PATH]` | URL schemes (Info.plist) and Universal Link domains (entitlements, via codesign); on a device pass the `.app` |
 | `open URI [--package BUNDLE] [--cold] [--no-observe]` | open a URL scheme, Universal Link or callback (simulators), then show the screen (not with `--no-observe`); `--cold` stops the app first |
 | `permissions grant\|revoke\|reset BUNDLE [SERVICE...]` | simulators: `calendar contacts location location-always photos photos-add media-library microphone motion reminders siri` (default `all`). Camera and notifications can't be set: reinstall to see those prompts again |
-| `env [--dark on\|off] [--text-size SIZE] [--reset]` | simulators: appearance and Dynamic Type size (`extra-small` ... `accessibility-extra-extra-extra-large`); restored by `env --reset` or `session end` |
+| `env [--dark on\|off] [--text-size SIZE] [--increase-contrast on\|off] [--rtl on\|off] [--reset]` | simulators: appearance, Dynamic Type size (`extra-small` ... `accessibility-extra-extra-extra-large`), the Increase Contrast setting, and right-to-left layout. `--rtl` works from the next `app launch` or `app reset`, and only for apps `idt` starts itself, not for one opened by a link or from the home screen. Restored by `env --reset` or `session end` |
 | `rotate portrait\|landscape\|landscape-left\|landscape-right\|upside-down` | simulators: turns the screen, then observes; says so when the app keeps its direction. `session end` turns it back |
 | `media add FILE` / `clipboard get\|set TEXT` / `location LAT LON\|--clear` / `bio enroll\|match\|fail` | simulators: Photos, clipboard, simulated location, Face ID / Touch ID |
 
@@ -108,7 +109,7 @@ Taps on an element go to a random point near its center that no other control co
 | `session end [--discard-video] [--no-report] [--keep-runner]` | stops the recording, the app log and the runner, puts settings back, then builds the report when `report check` passes |
 | `cleanup [--yes]` | lists what sessions left on this Mac; `--yes` removes it. Never reports, never what an active session uses |
 | `session status` | active run folder |
-| `record start --out FILE.mp4` / `record stop [--discard]` | `simctl io recordVideo`, on a device `devicectl device capture screen-record` (only where the device offers it, otherwise refused with a reason); writes `FILE.timeline.json` with the wall-clock start |
+| `record start --out FILE.mp4` / `record stop [--discard]` | `simctl io recordVideo` (on a folding iPhone: the screen that is lit at the start), on a device `devicectl device capture screen-record` (only where the device offers it, otherwise refused with a reason); writes `FILE.timeline.json` with the wall-clock start |
 | `clip --from T --to T --out FILE [--video V] [--pad 3]` | T = `t` from actions.jsonl, `HH:MM:SS` today, or epoch; default video is the session's; the clip runs at 30 fps and holds the last frame through still screens, so it always covers the whole range |
 | `log start --out FILE (--package BUNDLE \| --process NAME)` / `log stop` | the app's unified log, streamed in the background (simulators only) |
 | `crashes [--package BUNDLE] [--since EPOCH]` | the app's crash reports (`~/Library/Logs/DiagnosticReports/<executable>-*.ips`; on a device copied from its crash logs into `.mobile-tester/state/<udid>/crashes/`) since the session started, with exception and top frames |

@@ -23,7 +23,7 @@ With autopilot off, the skill asks at each decision point, and a never-done item
 | Key | Comes up when | Default | Options |
 |---|---|---|---|
 | `keyboard_fallback` | `adt type` can't find a key (other keyboard, language, emoji). Android only: on iOS a missing key always asks | `keyevents` | `ask`, `keyevents` (one key event per character, noted in the finding), `bulk` |
-| `app_permission_prompts` | The app under test asks for notifications, location, camera... | `deny` | `deny`, `allow`, `ask`. Testing the denied path is the stricter test |
+| `app_permission_prompts` | The app under test asks for notifications, location, camera... | `deny` | `deny`, `allow`, `ask`. Testing the denied path is the stricter test. When a main flow needs the permission, allow it afterwards and test the flow too (see "Prompts" in [explore.md](modes/explore.md)) |
 | `consent_banners` | Cookie or tracking consent in the app | `reject_non_essential` | `reject_non_essential`, `ask`. Accepting consent is never done |
 | `login` | The app offers login | `secrets_then_guest` | `secrets_then_guest`, `guest`, `ask` |
 | `install_build` | A build file has to be installed | `install_if_verified` | `install_if_verified`, `ask`. A failed check is never installed |

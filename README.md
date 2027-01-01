@@ -248,12 +248,17 @@ The app under test is whatever is installed on the device (App Store apps too), 
 | Open links (`open`) | Yes | Yes | No |
 | Change permissions | Yes | Yes | No, by hand in Settings |
 | Dark mode and text size (`env`) | Yes | Yes | No, by hand in Settings |
+| Display size, battery saver (`env`) | Yes | No | No |
+| Increase Contrast (`env`) | No | Yes | No, by hand in Settings |
 | Turn the screen (`rotate`) | Yes | Yes | No |
-| Right-to-left layout (`env`) | Yes | No | No |
+| Right-to-left layout (`env`) | Yes, Android 13 or later | Yes, for apps `idt` starts | No |
+| Apps in a window, Split View, folding phones | Not tried yet | Yes | Not tried yet |
 | Add photos and videos (`media`) | Yes | Yes | No |
 | Location, fingerprint or Face ID | Emulator only | Yes | No |
 | Clipboard (`clipboard`) | No | Yes | No |
 | Notifications, offline mode, process death | Yes | No | No |
+| Slow network (`net slow`) | Yes, downloads only, Android 13 or later | No | No |
+| Incoming phone call (`call`) | Emulator only | No | No |
 | Start time, frames, memory and leaks | Yes | No | No |
 
 ## Install in any agent
@@ -563,7 +568,7 @@ The tools also cover what manual QA always checks:
 - **Process death (Android):** `adt app kill-background` kills the app in the background the way Android does under memory pressure, returns to it and compares the screen.
 - **Permissions:** apps install without pre-granted permissions, so their prompts appear; `permissions grant|revoke|reset` changes them mid-session.
 - **Links:** `app links` lists the deep links and Universal Links an app declares, `open` opens them from a cold or warm start.
-- **Config and network:** `env` changes dark mode and text size, and on Android right-to-left layout; `rotate` turns the screen; `adt net offline|online` is Android only. Every changed setting is restored at `session end`.
+- **Config and network:** `env` changes dark mode, text size and right-to-left layout, on Android also the display size and battery saver, on iOS also Increase Contrast; `rotate` turns the screen; `adt net offline|slow|online` and `adt call start|end` are Android only. Every changed setting is restored at `session end`.
 - **Cleaning up:** `idt session end` also stops the runner it used (`--keep-runner` leaves it on for the next session). `idt cleanup` and `adt cleanup` list what earlier sessions left behind, also crashed ones, and remove it with `--yes`; reports always stay.
 - **OS handoffs:** notifications (Android), gallery media, clipboard (iOS simulators), location and Face ID / Touch ID / fingerprint (emulators and simulators).
 - **Build comparison:** `report diff RUN_A RUN_B` compares two runs: performance, new and fixed findings, issues gone, new log errors, screens reached.
